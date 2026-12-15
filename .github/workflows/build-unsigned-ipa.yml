@@ -1,0 +1,53 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: mobile/bindings/go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install UI dependencies
+        run: npm ci --prefix ui
+      - name: Build mobile bindings and assets
+        run: bash mobile/build.sh ios
+      - name: Build Release app without signing
+        run: |
+          xcodebuild -project mobile/ios/CageMobile.xcodeproj \
+            -scheme CageMobile \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            SYMROOT="$GITHUB_WORKSPACE/mobile/.build/ios/release-products" \
+            OBJROOT="$GITHUB_WORKSPACE/mobile/.build/ios/release-obj" \
+            build
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          app="mobile/.build/ios/release-products/Release-iphoneos/CageMobile.app"
+          test -d "$app"
+          version="$(tr -d '[:space:]' < VERSION)"
+          rm -rf Payload "cage-mobile-v${version}-unsigned.ipa"
+          mkdir Payload
+          cp -R "$app" Payload/
+          zip -qry "cage-mobile-v${version}-unsigned.ipa" Payload
+          ls -lh "cage-mobile-v${version}-unsigned.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cage-mobile-unsigned-ipa
+          path: cage-mobile-v*-unsigned.ipa
+          if-no-files-found: error
